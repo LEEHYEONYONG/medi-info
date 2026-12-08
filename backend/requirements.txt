@@ -7,3 +7,4 @@ pwdlib[bcrypt]==0.3.1
 PyJWT==2.15.1
 holidays==0.108
 pywebpush==2.5.0
+boto3==1.44.20   # LLM_PROVIDER=bedrock 일 때만 씀 (services/llm.py)

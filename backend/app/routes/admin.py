@@ -14,6 +14,7 @@ from ..config import OLLAMA_NUM_CTX, OLLAMA_URL, OPS_TOKEN, OPS_URL
 from ..database import SessionLocal
 from ..deps import admin_host_only, require_admin
 from ..services.auth import verify_password
+from ..services import llm
 from ..services.chat_common import MODEL
 from ..services.safety import check_safety
 from ..services.synonym import find_symptom
@@ -155,6 +156,9 @@ def _ollama_health():
     """AI 모델 서버(Ollama, k8s 밖 WSL). 목록만 물어보고 답 만들기는 안 해요
     /api/ps로 모델이 GPU에 올라가 있는지, 문맥 길이가 백엔드 설정(OLLAMA_NUM_CTX)과 같은지도 봐요
     (다르면 질문마다 모델을 다시 올려서 몇 초씩 느려져요. 11/11에 10분에 34번 다시 올린 적 있음)"""
+    cloud = llm.health()   # LLM_PROVIDER=bedrock 이면 Bedrock 설정만 보여 줘요 (services/llm.py)
+    if cloud is not None:
+        return cloud
     started = time.monotonic()
     try:
         tags = httpx.get(f"{OLLAMA_URL}/api/tags", timeout=3).raise_for_status().json()

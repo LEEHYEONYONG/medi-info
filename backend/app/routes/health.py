@@ -4,6 +4,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from ..database import get_db
 from ..config import OLLAMA_URL
+from ..services import llm
 
 router = APIRouter(
     prefix="/api",
@@ -24,7 +25,11 @@ def health(db: Session = Depends(get_db)):
     except Exception as e:
         result["db"] = f"실패: {e}"
 
-    # Ollama: 설치된 모델 목록을 받아 본다
+    # AI: Bedrock 이면 설정만, Ollama 면 설치된 모델 목록을 받아 본다
+    cloud = llm.health()
+    if cloud is not None:
+        result["ai"] = cloud
+        return result
     try:
         res = httpx.get(f"{OLLAMA_URL}/api/tags", timeout=5)
         models = [m["name"] for m in res.json()["models"]]

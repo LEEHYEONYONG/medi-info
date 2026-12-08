@@ -6,16 +6,15 @@
 """
 import base64
 import difflib
-import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 
-from ..config import OLLAMA_URL
+from . import llm
 from .permit_api import search_permit, search_withdrawn
 
-VISION_MODEL = os.getenv("VISION_MODEL") or "qwen2.5vl:7b"  # .env에 빈칸으로 두어도 기본값을 쓴다
+VISION_MODEL = llm.model_name(vision=True)  # 평가 스크립트(eval/eval_yakbong.py)가 읽어요
 PROMPT = (
     "이 약봉지 사진에 적힌 약품명(제품 이름)만 한 줄에 하나씩 적어줘. "
     "약품명은 보통 정, 캡슐, 시럽, 액처럼 제형으로 끝나고 뒤에 용량이 붙기도 해. "
@@ -62,13 +61,9 @@ def looks_like_name(line: str) -> bool:
 
 def read_names(image: str) -> list[str]:
     """비전 모델이 사진에서 읽은 약 이름들. 같은 이름은 한 번만."""
-    res = httpx.post(f"{OLLAMA_URL}/api/generate", timeout=120, json={
-        "model": VISION_MODEL, "prompt": PROMPT, "images": [image], "stream": False,
-        "options": {"temperature": 0, "num_predict": 300},
-    })
-    res.raise_for_status()
+    text = llm.vision(PROMPT, image)   # Ollama 또는 Bedrock (services/llm.py)
     names = []
-    for line in re.split(r"[\n,]", res.json()["response"]):  # 한 줄에 쉼표로 이어 쓸 때도 있다
+    for line in re.split(r"[\n,]", text):  # 한 줄에 쉼표로 이어 쓸 때도 있다
         line = re.sub(r"^\s*(\d+[.)]|[-*•])\s*", "", line).strip()  # 앞의 번호나 기호를 지운다
         # '*코푸시럽_(0.2g,3mg)', '알마겔정[44.5mg/1정]' -> 약국이 붙인 표시와 성분 용량을 뗀다
         # 줄 맨 앞의 '[해열진통제]' 같은 효능 분류는 다 지워져 빈 줄이 된다

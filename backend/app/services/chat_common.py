@@ -5,18 +5,17 @@
 # 주요 기능
 # - 의약품 정보 항목 및 관련 항목 설정
 # - 질문 위험도 및 추가 질문 설정
-# - ollama_generate(): Ollama AI 모델 호출
+# - ollama_generate(): AI 모델 호출 (Ollama 또는 Bedrock, services/llm.py)
 #
 # 연관 파일: routes/chat.py, chat_analysis.py, chat_answer.py
 # ============================================================
 
-import httpx
 from fastapi import HTTPException
 
-from ..config import OLLAMA_NUM_CTX, OLLAMA_URL
+from . import llm
 
 
-MODEL = "qwen2.5:7b-instruct-q4_K_M"
+MODEL = llm.model_name()   # 관리자 화면에 보여 줄 모델 이름
 SOURCE = "식품의약품안전처 e약은요"
 
 DRUG_FIELDS = {
@@ -53,32 +52,10 @@ def ollama_generate(
     timeout: float = 120,
     json_mode: bool = False,
 ) -> str:
-    payload = {
-        "model": MODEL,
-        "prompt": prompt,
-        "stream": False,
-        # num_ctx가 없으면 2048토큰에서 잘려 [반드시 지킬 규칙]과 복용방법이 버려졌어요 (11/11 레녹스정 용량을 지어냄)
-        "options": {"temperature": 0, "num_ctx": OLLAMA_NUM_CTX},
-    }
-
-    if json_mode:
-        payload["format"] = "json"
-
+    """AI 답 만들기. 이름은 예전 그대로지만 LLM_PROVIDER 에 따라 Ollama 또는 Bedrock 을 불러요 (services/llm.py)"""
     try:
-        res = httpx.post(
-            f"{OLLAMA_URL}/api/generate",
-            json=payload,
-            timeout=timeout,
-        )
-        res.raise_for_status()
-        answer = res.json().get("response", "")
-
-        if not isinstance(answer, str) or not answer.strip():
-            raise ValueError("빈 AI 응답")
-
-        return answer.strip()
-
-    except (httpx.HTTPError, ValueError) as exc:
+        return llm.generate(prompt, timeout=timeout, json_mode=json_mode)
+    except llm.LLMError as exc:
         raise HTTPException(
             status_code=503,
             detail="AI 서버 응답을 확인할 수 없어요.",

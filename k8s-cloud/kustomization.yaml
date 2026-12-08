@@ -1,0 +1,91 @@
+# 클라우드(hyeonyong-k3s, Lightsail) 배포용 덧씌우기 — 팀의 k8s/ 는 그대로 두고 여기서만 바꿔요
+#   https://medi.hyeonyong.com        : 사용자 화면 (관리자 API 는 404)
+#   https://medi-admin.hyeonyong.com  : 관리자 화면 (Cloudflare Access 로 이메일 인증 뒤에 둠)
+#
+# 로컬(k8s/)과 다른 점
+#   - AI: Ollama 대신 AWS Bedrock (LLM_PROVIDER=bedrock, Secret bedrock 에 Bedrock 전용 키)
+#   - 이미지: localhost:5000 대신 ghcr.io/leehyeonyong (비공개, Secret ghcr-pull)
+#   - 백업: PC 의 backups/ 대신 Cloudflare R2 (backup-r2.yaml, Secret r2-backup)
+#   - ollama.yaml(k8s 밖 Ollama 주소록)과 backup.yaml(hostPath)은 뺌
+#
+# 적용은 k8s-cloud/deploy.sh 가 해요 (이미지 빌드·푸시, ConfigMap, Secret 확인, apply)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../k8s
+  - backup-r2.yaml
+
+images:
+  - { name: localhost:5000/medi-backend, newName: ghcr.io/leehyeonyong/medi-backend, newTag: "2026-12-08.1" }
+  - { name: localhost:5000/medi-web, newName: ghcr.io/leehyeonyong/medi-web, newTag: "2026-12-08.1" }
+  - { name: localhost:5000/medi-ops, newName: ghcr.io/leehyeonyong/medi-ops, newTag: "2026-12-08.1" }
+
+patches:
+  # 클라우드에 없는 것: k8s 밖 Ollama 주소록, PC 폴더(hostPath)에 쓰는 백업
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata: { name: ollama, namespace: medi-info }
+  - patch: |-
+      $patch: delete
+      apiVersion: discovery.k8s.io/v1
+      kind: EndpointSlice
+      metadata: { name: ollama, namespace: medi-info }
+  - patch: |-
+      $patch: delete
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata: { name: db-backup, namespace: medi-info }
+
+  # 설정: Bedrock, 관리자 주소
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata: { name: backend-config, namespace: medi-info }
+      data:
+        OLLAMA_URL: null
+        LLM_PROVIDER: bedrock
+        BEDROCK_MODEL: qwen.qwen3-vl-235b-a22b
+        AWS_REGION: ap-southeast-2
+        ADMIN_HOSTS: medi-admin.hyeonyong.com
+
+  # 백엔드만 Bedrock 키를 받는다 (push-worker·cron 은 AI 를 부르지 않음)
+  - target: { kind: Deployment, name: backend }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/envFrom/-
+        value: { secretRef: { name: bedrock, optional: true } }   # 키가 없어도 AI 외 기능은 동작 (AI 는 503)
+
+  # ops 의 백업 목록은 PC 폴더(hostPath)를 보지만, 서버의 백업은 R2 로 가요 → 빈 폴더 (운영 탭의 백업 목록은 비어 보임)
+  - target: { kind: Deployment, name: ops }
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/volumes/0
+        value: { name: backups, emptyDir: {} }
+
+  # 비공개 ghcr 이미지 받기
+  - target: { kind: Deployment, name: "backend|web|ops|push-worker" }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/imagePullSecrets
+        value: [{ name: ghcr-pull }]
+  - target: { kind: CronJob, name: "privacy-purge|dict-load" }
+    patch: |-
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/imagePullSecrets
+        value: [{ name: ghcr-pull }]
+
+  # 주소: medi.localhost → 두 개의 공개 주소 (같은 화면, 관리자 API 는 medi-admin 에서만)
+  - target: { kind: Ingress, name: medi-info }
+    patch: |-
+      - op: replace
+        path: /spec/rules
+        value:
+          - host: medi.hyeonyong.com
+            http: &routes
+              paths:
+                - { path: /api, pathType: Prefix, backend: { service: { name: backend, port: { number: 8000 } } } }
+                - { path: /, pathType: Prefix, backend: { service: { name: web, port: { number: 8080 } } } }
+          - host: medi-admin.hyeonyong.com
+            http: *routes

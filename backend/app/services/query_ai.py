@@ -1,10 +1,6 @@
-import json
 import re
 
-import httpx
-from ..config import OLLAMA_NUM_CTX, OLLAMA_URL
-
-MODEL = "qwen2.5:7b-instruct-q4_K_M"
+from . import llm
 
 # AI가 꼭 이 모양으로만 답하게 하는 양식 (JSON Schema)
 SCHEMA = {
@@ -40,22 +36,7 @@ HANGUL_WORD = re.compile(r"[가-힣]+(?:[\s·,/][가-힣]+)*")
 
 
 def parse_query(text):
-    res = httpx.post(
-        f"{OLLAMA_URL}/api/chat",
-        json={
-            "model": MODEL,
-            "stream": False,
-            "format": SCHEMA,
-            "options": {"temperature": 0, "num_ctx": OLLAMA_NUM_CTX},   # AI 질문과 같은 값 (모델 다시 올리기 방지)
-            "messages": [
-                {"role":"system", "content": SYSTEM},
-                {"role": "user", "content": text},
-            ],
-        },
-        timeout=60,
-    )
-    res.raise_for_status()
-    parsed = json.loads(res.json()["message"]["content"])
+    parsed = llm.chat_json(SYSTEM, text, SCHEMA)   # Ollama 또는 Bedrock (services/llm.py)
     symptom = parsed.get("symptom")
     if symptom and not HANGUL_WORD.fullmatch(str(symptom).strip()):
         parsed["symptom"] = None

@@ -1,0 +1,90 @@
+# medi-info 매일 백업 → Cloudflare R2 (hyeonyong-backup/medi-info/medi-info-<UTC시각>.sql.gz)
+#   pg_dump 한 파일 = 객체 하나 (R2 올리기는 객체 단위로 원자적). 30일 뒤에는 R2 수명 주기 규칙이 지워요
+#   필요한 Secret: r2-backup (CodeQuest·axicommunity 와 같은 키, deploy.sh 가 codequest 에서 복사)
+#   되살리기: gunzip -c medi-info-....sql.gz | kubectl -n medi-info exec -i db-0 -- sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: db-backup-r2
+  namespace: medi-info
+spec:
+  schedule: "50 17 * * *"            # UTC 17:50 = 한국 02:50 (axicommunity 백업 10분 뒤)
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      ttlSecondsAfterFinished: 604800
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999               # pgvector 이미지의 postgres 사용자
+            runAsGroup: 999
+            fsGroup: 999
+            seccompProfile: { type: RuntimeDefault }
+          initContainers:
+            - name: dump
+              image: pgvector/pgvector:pg17   # DB 와 같은 이미지라 pg_dump 버전이 DB 와 맞아요
+              env:
+                - { name: PGHOST, value: db }
+                - name: PGUSER
+                  valueFrom: { secretKeyRef: { name: medi-secrets, key: DB_USER } }
+                - name: PGPASSWORD
+                  valueFrom: { secretKeyRef: { name: medi-secrets, key: DB_PASS } }
+                - name: PGDATABASE
+                  valueFrom: { secretKeyRef: { name: medi-secrets, key: DB_NAME } }
+              command:
+                - bash
+                - -c
+                - |
+                  set -euo pipefail
+                  TS=$(date -u +%Y%m%d-%H%M%S)
+                  pg_dump --no-owner --no-privileges | gzip > /work/dump.sql.gz
+                  # 끝까지 쓰였는지 (pg_dump 는 정상 종료 시 "PostgreSQL database dump complete" 를 남김)
+                  gunzip -c /work/dump.sql.gz | tail -5 | grep -q "PostgreSQL database dump complete" \
+                    || { echo "덤프가 불완전함"; exit 1; }
+                  mv /work/dump.sql.gz /out/medi-info-$TS.sql.gz
+                  ls -l /out
+              volumeMounts:
+                - { name: work, mountPath: /work }
+                - { name: out, mountPath: /out }
+              resources:
+                requests: { cpu: 10m, memory: 32Mi }
+                limits: { memory: 256Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+          containers:
+            - name: upload
+              image: rclone/rclone:1.73
+              command: ["sh", "-c", "rclone copy /out r2:hyeonyong-backup/medi-info/ -v"]
+              env:
+                - { name: RCLONE_CONFIG_R2_TYPE, value: s3 }
+                - { name: RCLONE_CONFIG_R2_PROVIDER, value: Cloudflare }
+                - { name: RCLONE_S3_NO_CHECK_BUCKET, value: "true" }
+                - { name: RCLONE_CONFIG, value: /tmp/rclone.conf }
+                - { name: HOME, value: /tmp }
+              envFrom:
+                - secretRef: { name: r2-backup }
+              volumeMounts:
+                - { name: out, mountPath: /out, readOnly: true }
+                - { name: tmp, mountPath: /tmp }
+              resources:
+                requests: { cpu: 10m, memory: 32Mi }
+                limits: { memory: 256Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+          volumes:
+            - { name: work, emptyDir: {} }
+            - { name: out, emptyDir: {} }
+            - { name: tmp, emptyDir: {} }
