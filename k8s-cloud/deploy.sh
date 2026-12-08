@@ -87,8 +87,10 @@ fi
 
 # 4) 적용 + 사전 적재
 kubectl kustomize k8s-cloud | $SSH "kubectl apply -f -"
-$SSH "kubectl -n $NS annotate deploy backend web ops kubernetes.io/change-cause=$TAG --overwrite >/dev/null
-      kubectl -n $NS rollout status deploy/backend --timeout=300s
+# set -e: ssh 는 마지막 명령의 결과만 돌려주므로, 앞에서 실패하면(예: 배포 시간 초과) 거기서 멈추고 실패를 돌려준다
+$SSH "set -e
+      kubectl -n $NS annotate deploy backend web ops kubernetes.io/change-cause=$TAG --overwrite >/dev/null
+      for d in backend web ops push-worker; do kubectl -n $NS rollout status deploy/\$d --timeout=300s; done
       kubectl -n $NS delete job dict-load --ignore-not-found >/dev/null
       kubectl -n $NS create job dict-load --from=cronjob/dict-load
       kubectl -n $NS wait --for=condition=complete job/dict-load --timeout=180s"
