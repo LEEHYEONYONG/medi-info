@@ -1,0 +1,58 @@
+# 공개 주소(medi.hyeonyong.com)의 AI 호출 수 제한 + DB 접근 제한
+#
+# ① AI 를 부르는 API 는 방문자 IP 마다 분당 횟수를 제한한다 (넘으면 429). Bedrock 비용이 한 사람 때문에 늘지 않게.
+#    터널 뒤라 Traefik 이 보는 주소는 cloudflared 파드 → Cloudflare 가 붙이는 Cf-Connecting-Ip(방문자 IP)로 센다.
+#      POST /api/ask           AI 질문            분당 10 (한 번에 5)
+#      GET  /api/drugs/smart   AI 약 찾기(캐시됨)  분당 30 (한 번에 10)
+#      POST /api/my-meds/scan  약봉지 사진 읽기    분당 5  (한 번에 3) — 로그인·동의 필요, 가장 비쌈
+#    관리 주소(medi-admin)는 Access 뒤라 제한하지 않는다.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata: { name: ai-ask-limit, namespace: medi-info }
+spec:
+  rateLimit: { average: 10, period: 1m, burst: 5, sourceCriterion: { requestHeaderName: Cf-Connecting-Ip } }
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata: { name: ai-search-limit, namespace: medi-info }
+spec:
+  rateLimit: { average: 30, period: 1m, burst: 10, sourceCriterion: { requestHeaderName: Cf-Connecting-Ip } }
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata: { name: ai-scan-limit, namespace: medi-info }
+spec:
+  rateLimit: { average: 5, period: 1m, burst: 3, sourceCriterion: { requestHeaderName: Cf-Connecting-Ip } }
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata: { name: ai-limits, namespace: medi-info }
+spec:
+  entryPoints: [web, websecure]
+  routes:
+    - match: Host(`medi.hyeonyong.com`) && Method(`POST`) && Path(`/api/ask`)
+      kind: Rule
+      priority: 1000
+      middlewares: [{ name: ai-ask-limit }]
+      services: [{ name: backend, port: 8000 }]
+    - match: Host(`medi.hyeonyong.com`) && Path(`/api/drugs/smart`)
+      kind: Rule
+      priority: 1000
+      middlewares: [{ name: ai-search-limit }]
+      services: [{ name: backend, port: 8000 }]
+    - match: Host(`medi.hyeonyong.com`) && Method(`POST`) && Path(`/api/my-meds/scan`)
+      kind: Rule
+      priority: 1000
+      middlewares: [{ name: ai-scan-limit }]
+      services: [{ name: backend, port: 8000 }]
+---
+# ② DB 에는 같은 namespace(medi-info)의 파드만 (backend·push-worker·ops·크론·백업). 같은 서버의 다른 앱은 막는다.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: db-same-namespace-only, namespace: medi-info }
+spec:
+  podSelector: { matchLabels: { app: db } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: {} }]
+      ports: [{ port: 5432 }]

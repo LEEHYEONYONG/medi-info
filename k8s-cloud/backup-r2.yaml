@@ -46,6 +46,12 @@ spec:
                 - |
                   set -euo pipefail
                   TS=$(date -u +%Y%m%d-%H%M%S)
+                  # DB 의 NetworkPolicy(limits.yaml)를 k3s(kube-router)가 새 파드에 열어 주기까지 몇 초 걸린다 → 열릴 때까지 기다림
+                  for i in $(seq 1 45); do
+                    pg_isready -q -t 2 && break
+                    [ "$i" = 45 ] && { echo "DB 에 접속 못 함 (90초)"; exit 1; }
+                    sleep 2
+                  done
                   pg_dump --no-owner --no-privileges | gzip > /work/dump.sql.gz
                   # 끝까지 쓰였는지 (pg_dump 는 정상 종료 시 "PostgreSQL database dump complete" 를 남김)
                   gunzip -c /work/dump.sql.gz | tail -5 | grep -q "PostgreSQL database dump complete" \

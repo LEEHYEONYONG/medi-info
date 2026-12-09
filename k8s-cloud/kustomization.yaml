@@ -14,6 +14,7 @@ kind: Kustomization
 resources:
   - ../k8s
   - backup-r2.yaml
+  - limits.yaml         # AI 호출 수 제한(공개 주소), DB 는 같은 namespace 만 (Job 은 아래 wait-db 로 열릴 때까지 기다림)
 
 images:
   - { name: localhost:5000/medi-backend, newName: ghcr.io/leehyeonyong/medi-backend, newTag: "2026-12-08.1" }
@@ -75,6 +76,19 @@ patches:
       - op: add
         path: /spec/jobTemplate/spec/template/spec/imagePullSecrets
         value: [{ name: ghcr-pull }]
+
+  # DB 에 붙는 Job 은 먼저 DB 가 열릴 때까지 기다린다: limits.yaml 의 NetworkPolicy 를 k3s(kube-router)가
+  # 새 파드에 열어 주기까지 몇 초 걸려서, 바로 붙으면 Connection refused 로 실패한다 (backup-r2 는 스크립트 안에서 기다림)
+  - target: { kind: CronJob, name: "privacy-purge|dict-load" }
+    patch: |-
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/initContainers
+        value:
+          - name: wait-db
+            image: pgvector/pgvector:pg17
+            command: ["bash", "-c", "for i in $(seq 1 45); do pg_isready -q -h db -t 2 && exit 0; sleep 2; done; echo 'DB 에 접속 못 함 (90초)'; exit 1"]
+            resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 64Mi } }
+            securityContext: { runAsNonRoot: true, runAsUser: 999, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }
 
   # 주소: medi.localhost → 두 개의 공개 주소 (같은 화면, 관리자 API 는 medi-admin 에서만)
   - target: { kind: Ingress, name: medi-info }
