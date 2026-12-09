@@ -71,13 +71,22 @@ spec:
           containers:
             - name: upload
               image: rclone/rclone:1.73
-              command: ["sh", "-c", "rclone copy /out r2:hyeonyong-backup/medi-info/ -v"]
+              # 올리기에 성공하면 healthchecks.io 에 핑, 실패하면 /fail 핑 (Secret hc-ping 이 없으면 핑은 건너뜀)
+              command:
+                - sh
+                - -c
+                - |
+                  ping() { [ -z "$HC_PING_URL" ] || wget -q -O /dev/null -T 10 "$HC_PING_URL$1" || echo "경고: healthchecks 핑 실패"; }
+                  if rclone copy /out r2:hyeonyong-backup/medi-info/ -v; then ping ""; else ping /fail; exit 1; fi
               env:
                 - { name: RCLONE_CONFIG_R2_TYPE, value: s3 }
                 - { name: RCLONE_CONFIG_R2_PROVIDER, value: Cloudflare }
                 - { name: RCLONE_S3_NO_CHECK_BUCKET, value: "true" }
                 - { name: RCLONE_CONFIG, value: /tmp/rclone.conf }
                 - { name: HOME, value: /tmp }
+                - name: HC_PING_URL
+                  valueFrom:
+                    secretKeyRef: { name: hc-ping, key: url, optional: true }
               envFrom:
                 - secretRef: { name: r2-backup }
               volumeMounts:
