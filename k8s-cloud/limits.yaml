@@ -8,25 +8,25 @@
 #    관리 주소(medi-admin)는 Access 뒤라 제한하지 않는다.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
-metadata: { name: ai-ask-limit, namespace: medi-info }
+metadata: { name: ai-ask-limit, namespace: medi-info, labels: { hyeonyong.com/set: medi-limits } }
 spec:
   rateLimit: { average: 10, period: 1m, burst: 5, sourceCriterion: { requestHeaderName: Cf-Connecting-Ip } }
 ---
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
-metadata: { name: ai-search-limit, namespace: medi-info }
+metadata: { name: ai-search-limit, namespace: medi-info, labels: { hyeonyong.com/set: medi-limits } }
 spec:
   rateLimit: { average: 30, period: 1m, burst: 10, sourceCriterion: { requestHeaderName: Cf-Connecting-Ip } }
 ---
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
-metadata: { name: ai-scan-limit, namespace: medi-info }
+metadata: { name: ai-scan-limit, namespace: medi-info, labels: { hyeonyong.com/set: medi-limits } }
 spec:
   rateLimit: { average: 5, period: 1m, burst: 3, sourceCriterion: { requestHeaderName: Cf-Connecting-Ip } }
 ---
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
-metadata: { name: ai-limits, namespace: medi-info }
+metadata: { name: ai-limits, namespace: medi-info, labels: { hyeonyong.com/set: medi-limits } }
 spec:
   entryPoints: [web, websecure]
   routes:
@@ -49,7 +49,7 @@ spec:
 # ② DB 에는 같은 namespace(medi-info)의 파드만 (backend·push-worker·ops·크론·백업). 같은 서버의 다른 앱은 막는다.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: { name: db-same-namespace-only, namespace: medi-info }
+metadata: { name: db-same-namespace-only, namespace: medi-info, labels: { hyeonyong.com/set: medi-limits } }
 spec:
   podSelector: { matchLabels: { app: db } }
   policyTypes: [Ingress]

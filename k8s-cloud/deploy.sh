@@ -86,7 +86,19 @@ if remote get pod db-0 >/dev/null 2>&1; then
 fi
 
 # 4) 적용 + 사전 적재
-kubectl kustomize k8s-cloud | $SSH "kubectl apply -f -"
+RENDERED=$(kubectl kustomize k8s-cloud)
+echo "$RENDERED" | $SSH "kubectl apply -f -"
+# kubectl apply 는 파일에서 빠진 객체를 서버에 남겨 둔다 → limits.yaml 의 안전장치(이름표 hyeonyong.com/set=medi-limits)를
+# 되돌리거나 지웠으면 서버에서도 지운다 (예: DB NetworkPolicy 만 남아 기다리기 없는 Job 이 실패하는 일 방지)
+KEEP=$(echo "$RENDERED" | python3 -c '
+import sys, yaml
+for d in yaml.safe_load_all(sys.stdin):
+    if d and (d["metadata"].get("labels") or {}).get("hyeonyong.com/set") == "medi-limits":
+        group = d["apiVersion"].rpartition("/")[0]
+        print(d["kind"].lower() + ("." + group if group else "") + "/" + d["metadata"]["name"])')
+for o in $(remote get networkpolicy,ingressroute.traefik.io,middleware.traefik.io -l hyeonyong.com/set=medi-limits -o name); do
+  grep -qxF "$o" <<<"$KEEP" || { echo "파일에서 빠진 안전장치 지움: $o"; remote delete "$o"; }
+done
 # set -e: ssh 는 마지막 명령의 결과만 돌려주므로, 앞에서 실패하면(예: 배포 시간 초과) 거기서 멈추고 실패를 돌려준다
 $SSH "set -e
       kubectl -n $NS annotate deploy backend web ops kubernetes.io/change-cause=$TAG --overwrite >/dev/null
