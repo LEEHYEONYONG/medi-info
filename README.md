@@ -8,10 +8,6 @@
 - 서비스 주소: https://medi.hyeonyong.com
 - 원본 팀 저장소: [AXI260720TEAM3/medi-info](https://github.com/AXI260720TEAM3/medi-info) (이 저장소는 포크입니다)
 
-> 화면 캡처 자리: 홈 · 약 검색 · AI 질문 · 내 약 · 약국 찾기
->
-> `<!-- docs/screenshots/ 에 캡처를 넣고 여기에 이미지 링크를 걸어 주세요 -->`
-
 ---
 
 ## 주요 기능
